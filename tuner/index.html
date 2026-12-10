@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Tuner</title>
+<meta name="description" content="Automatic guitar tuner: pluck a string and it finds the string and shows how far off it is.">
+<meta name="theme-color" content="#0e1116">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tuner">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-180.png">
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #171b22;
+    --line: #2a303b;
+    --text: #e9edf3;
+    --muted: #8a93a3;
+    --ok: #3ddc84;
+    --warn: #ffb020;
+    --far: #ff6b5e;
+    --state: var(--muted);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  .app {
+    height: 100dvh;
+    max-width: 520px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px)
+             calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
+    gap: 12px;
+  }
+  .app[data-state="ok"]   { --state: var(--ok); }
+  .app[data-state="near"] { --state: var(--warn); }
+  .app[data-state="far"]  { --state: var(--far); }
+
+  /* Settings row */
+  .bar { display: flex; gap: 10px; align-items: stretch; }
+  .field {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .field.tuning { flex: 1; position: relative; min-width: 0; }
+  .field.tuning::after {
+    content: "";
+    position: absolute; right: 14px; top: 50%;
+    width: 8px; height: 8px;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+  }
+  select {
+    appearance: none; -webkit-appearance: none;
+    background: none; border: 0; color: var(--text);
+    font: inherit; font-weight: 600;
+    width: 100%; height: 100%;
+    padding: 0 34px 0 14px;
+    text-overflow: ellipsis;
+  }
+  select:focus-visible, button:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+  .field.a4 { padding: 0 2px; }
+  .field.a4 button {
+    width: 40px; height: 42px;
+    background: none; border: 0; color: var(--text);
+    font-size: 22px; line-height: 1;
+  }
+  .field.a4 output {
+    font-variant-numeric: tabular-nums;
+    font-size: 13px; color: var(--muted);
+    min-width: 62px; text-align: center;
+  }
+  .field.a4 output b { color: var(--text); font-size: 15px; }
+
+  /* Read-out */
+  .readout {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 2px;
+  }
+  .gauge { width: 100%; max-width: 420px; height: auto; display: block; }
+  .gauge .track { stroke: var(--line); }
+  .gauge .zone { stroke: var(--ok); opacity: .35; transition: opacity .2s; }
+  .app[data-state="ok"] .gauge .zone { opacity: 1; }
+  .gauge .tick { stroke: #4a5262; stroke-width: 2; stroke-linecap: round; }
+  .gauge .tick.major { stroke: var(--muted); stroke-width: 3; }
+  .gauge text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+  .gauge .needle { transition: opacity .3s; }
+  .gauge .needle line { stroke: var(--state); stroke-width: 4; stroke-linecap: round; transition: stroke .15s; }
+  .gauge .needle circle { fill: var(--state); transition: fill .15s; }
+  .app[data-signal="off"] .gauge .needle { opacity: .25; }
+
+  .note {
+    display: flex; align-items: flex-start; justify-content: center;
+    font-weight: 700; line-height: 1;
+    color: var(--state);
+    transition: color .15s, opacity .3s;
+    margin-top: -6px;
+    min-height: 112px;
+  }
+  .note .letter { font-size: 112px; letter-spacing: -2px; }
+  .note .octave { font-size: 30px; align-self: flex-end; margin: 0 0 14px 4px; color: var(--muted); font-weight: 600; }
+  .app[data-signal="off"] .note { opacity: .35; }
+  .hint { font-size: 20px; font-weight: 600; color: var(--state); min-height: 28px; transition: color .15s; text-align: center; }
+  .detail { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 20px; }
+
+  .level { width: 120px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 10px; }
+  .level i { display: block; height: 100%; width: 0; background: var(--muted); border-radius: 2px; }
+
+  /* Strings */
+  .strings { display: flex; justify-content: center; gap: 8px; }
+  .strings button {
+    flex: 1; max-width: 64px; aspect-ratio: 1; min-width: 0;
+    border-radius: 50%;
+    background: var(--panel);
+    border: 2px solid var(--line);
+    color: var(--text);
+    font: inherit; font-weight: 700; font-size: 18px;
+    position: relative;
+    transition: border-color .15s, background .15s, transform .1s;
+    padding: 0;
+  }
+  .strings button sub { font-size: 11px; color: var(--muted); font-weight: 600; vertical-align: baseline; margin-left: 1px; }
+  .strings button.active { border-color: var(--state); transform: scale(1.06); }
+  .strings button.tuned { border-color: var(--ok); background: rgba(61, 220, 132, .14); }
+  .strings button.tuned::after {
+    content: "✓";
+    position: absolute; top: -6px; right: -4px;
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--ok); color: #06210f;
+    font-size: 13px; line-height: 20px; font-weight: 800;
+  }
+  .strings button.locked { box-shadow: 0 0 0 3px rgba(233, 237, 243, .35); }
+  .mode { text-align: center; font-size: 13px; color: var(--muted); min-height: 18px; }
+
+  .start {
+    height: 56px; border-radius: 16px; border: 0;
+    background: var(--ok); color: #06210f;
+    font: inherit; font-size: 18px; font-weight: 700;
+    flex-shrink: 0;
+  }
+  .start.running { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+  .error { color: var(--far); font-size: 14px; text-align: center; }
+  .error:empty { display: none; }
+
+  @media (max-height: 620px) {
+    .note { min-height: 80px; }
+    .note .letter { font-size: 80px; }
+    .gauge { max-width: 300px; }
+  }
+  @media (orientation: landscape) and (max-height: 480px) {
+    .gauge { max-width: 230px; }
+    .level { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app" data-state="idle" data-signal="off">
+  <div class="bar">
+    <label class="field tuning">
+      <select id="tuning" aria-label="Tuning"></select>
+    </label>
+    <div class="field a4" role="group" aria-label="Reference pitch">
+      <button id="a4down" aria-label="Lower reference pitch">−</button>
+      <output id="a4">A = <b>440</b></output>
+      <button id="a4up" aria-label="Raise reference pitch">+</button>
+    </div>
+  </div>
+
+  <div class="readout">
+    <svg class="gauge" id="gauge" viewBox="0 0 320 150" aria-hidden="true">
+      <path class="track" id="track" fill="none" stroke-width="6" stroke-linecap="round"/>
+      <path class="zone" id="zone" fill="none" stroke-width="6" stroke-linecap="round"/>
+      <g id="ticks"></g>
+      <g class="needle" id="needle">
+        <line x1="160" y1="205" x2="160" y2="52"/>
+      </g>
+    </svg>
+    <div class="note" aria-live="off"><span class="letter" id="letter">–</span><span class="octave" id="octave"></span></div>
+    <div class="hint" id="hint" role="status">Tap Start, then pluck a string</div>
+    <div class="detail" id="detail"></div>
+    <div class="level" aria-hidden="true"><i id="level"></i></div>
+  </div>
+
+  <div class="strings" id="strings"></div>
+  <div class="mode" id="mode"></div>
+  <div class="error" id="error" role="alert"></div>
+  <button class="start" id="start">Start</button>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
